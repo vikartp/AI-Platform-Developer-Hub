@@ -1,0 +1,103 @@
+version: "3.8"
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: aiplatform-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── MongoDB ─────────────────────────────────────────────────
+  mongodb:
+    image: mongo:7
+    container_name: aiplatform-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── AI Service (FastAPI) ────────────────────────────────────
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: aiplatform-ai-service
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL}
+      DATABASE_URL: ${DATABASE_URL}
+      AI_SERVICE_HOST: ${AI_SERVICE_HOST}
+      AI_SERVICE_PORT: ${AI_SERVICE_PORT}
+      OBSERVABILITY_SERVICE_URL: ${OBSERVABILITY_SERVICE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./ai-service/app:/app/app
+
+  # ── Observability Service (Express) ─────────────────────────
+  observability-service:
+    build:
+      context: ./observability-service
+      dockerfile: Dockerfile
+    container_name: aiplatform-observability-service
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      MONGO_URI: ${MONGO_URI}
+      OBS_SERVICE_HOST: ${OBS_SERVICE_HOST}
+      OBS_SERVICE_PORT: ${OBS_SERVICE_PORT}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./observability-service/src:/app/src
+
+  # ── Frontend (React + Vite) ────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: aiplatform-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_AI_SERVICE_URL: ${VITE_AI_SERVICE_URL}
+      VITE_OBS_SERVICE_URL: ${VITE_OBS_SERVICE_URL}
+    depends_on:
+      - ai-service
+      - observability-service
+    volumes:
+      - ./frontend/src:/app/src
+
+volumes:
+  postgres_data:
+  mongo_data:
